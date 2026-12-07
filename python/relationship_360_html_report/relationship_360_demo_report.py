@@ -14,7 +14,7 @@ Explorer" app for any mock client. It:
      data health page).
   4. Publishes it as a Civis HTML report (creates it on the first run, then
      updates the same report on later runs via the REPORT_ID parameter).
-Template lives herE: https://platform.civisanalytics.com/spa/#/templates/scripts/330779
+
 Parameters are read from environment variables, which is how Civis Platform
 passes Python Script parameters:
 
@@ -287,9 +287,20 @@ const SYSTEM_OWNER = /\b(team|salesforce|system|integration|admin|api|crm)\b/i;
 function givingText(v){
   if (blank(v)) return 'No giving information is recorded.';
   const s = String(v).trim();
-  if (/^\$?0+(\.0+)?$/.test(s) || /no gift/i.test(s)) return 'No gifts recorded.';
-  return `Lifetime giving is in the ${esc(s)} range.`;
+  if (/^\$?0+(\.0+)?$/.test(s) || /no gift/i.test(s)) return 'No gifts are recorded.';
+  return `Their lifetime giving is in the ${esc(s)} range.`;
 }
+// "the" for one-of-a-kind roles, otherwise "a"/"an" by sound
+const UNIQUE_ROLE = /^(chief|president|vice[- ]chair|chair|co-?founder|founder|ceo|cfo|coo|executive director|director general|managing director|managing partner|mayor|governor|head of|secretary[- ]general|deputy secretary[- ]general)\b/i;
+function titleArticle(t){
+  if (UNIQUE_ROLE.test(t)) return 'the';
+  if (/^(u[A-Z]|un\b|uni|eu|one\b|use|usu)/i.test(t)) return 'a';
+  if (/^(hour|honou?r|heir)/i.test(t)) return 'an';
+  return /^[aeiou]/i.test(t) ? 'an' : 'a';
+}
+// "the" before institution-style names: "the Ember Policy Center", "the City of Port Ellery"
+const INSTITUTION = /\b(center|centre|institute|foundation|council|fund|alliance|network|coalition|bank|university|college|department|ministry|office|city|county|republic|trust|nations|association|society|committee|commission|agency|panel|school|forum|federation|organization|organisation|programme|program|initiative|partnership|secretariat|club)\b/i;
+const withThe = n => !n || /^the\s/i.test(n) || !INSTITUTION.test(n) ? n : 'the ' + n;
 function relTime(d){
   const n = daysAgo(d); if (n === null || n < 0) return '';
   const r = n < 1 ? 'today' : n < 14 ? `${n} day${n === 1 ? '' : 's'} ago` : n < 60 ? `${Math.round(n / 7)} weeks ago` : n < 365 ? `${Math.max(2, Math.round(n / 30.4))} months ago` : n < 730 ? 'about a year ago' : `${Math.round(n / 365)} years ago`;
@@ -445,20 +456,22 @@ function viewPerson(){
   const flags = [p.is_important_person ? 'Key person' : '', p.is_important_role ? 'Key role' : ''].filter(Boolean).join(', ') || 'No';
   // Overview: deterministic sentences built from the record
   const ov = [], nm = esc(name(p));
-  const title = blank(p.job_title) ? '' : esc(joinList(p.job_title));
-  const orgName = o ? esc(tidyOrg(firstVal(o.name))) : '';
-  ov.push(title ? `${nm} is ${title}${orgName ? ' at ' + orgName : ''}.` : orgName ? `${nm} works at ${orgName}; no job title is recorded.` : `${nm} has no job title or organization recorded.`);
-  if (!blank(p.importance_reasons)) ov.push(`Key contact (${esc(splitVals(p.importance_reasons).map(lowerWord).join(', '))}).`);
-  else if (isKey(p)) ov.push('Key contact.');
-  if (!blank(p.source_list_count)) { const n = Number(p.source_list_count);
-    ov.push(`Appears on ${esc(p.source_list_count)} source list${n === 1 ? '' : 's'}${blank(p.list_owner) ? '' : ', maintained by ' + esc(joinList(p.list_owner))}${blank(p.team) ? '' : ' for ' + esc(joinList(p.team))}.`); }
+  const title = blank(p.job_title) ? '' : joinList(p.job_title);
+  const orgName = o ? withThe(tidyOrg(firstVal(o.name))) : '';
+  ov.push(title ? `${nm} is ${esc(titleArticle(title))} ${esc(title)}${orgName ? ' at ' + esc(orgName) : ''}.`
+    : orgName ? `${nm} works at ${esc(orgName)}; no job title is recorded.` : `${nm} has no job title or organization recorded.`);
+  if (!blank(p.importance_reasons)) ov.push(`This contact is flagged as a key contact (${esc(splitVals(p.importance_reasons).map(lowerWord).join(', '))}).`);
+  else if (isKey(p)) ov.push('This contact is flagged as a key contact.');
+  if (!blank(p.source_list_count)) { const n = Number(p.source_list_count), teams = splitVals(p.team);
+    const teamTxt = teams.length ? ` for the ${esc(joinList(p.team))} ${teams.length > 1 ? 'teams' : 'team'}`.replace(/ team team/i, ' team') : '';
+    ov.push(`They appear on ${esc(p.source_list_count)} source list${n === 1 ? '' : 's'}${blank(p.list_owner) ? '' : ', maintained by ' + esc(joinList(p.list_owner))}${teamTxt}.`); }
   ov.push(givingText(p.lifetime_giving_bucket));
   const own = blank(p.unf_relationship_owner) ? '' : joinList(p.unf_relationship_owner);
-  ov.push(!own ? 'No relationship owner is named.' : SYSTEM_OWNER.test(own) ? `Owned by a system account (${esc(own)}), so no staff member is named.` : `${esc(own)} is the relationship owner.`);
+  ov.push(!own ? 'No relationship owner is named.' : SYSTEM_OWNER.test(own) ? `This relationship is held by a system account (${esc(own)}), so no staff member is named.` : `${esc(own)} manages this relationship.`);
   if (cs.length) { const t = (cs[0].conversation_type || 'conversation').toLowerCase();
     const phrase = {coffee:'a coffee meeting', event:'a conversation at an event'}[t] || ((/^[aeiou]/.test(t) ? 'an ' : 'a ') + t);
-    ov.push(`Last conversation was ${esc(phrase)} on ${fmtDate(cs[0].conversation_date)}${relTime(cs[0].conversation_date)}.`); }
-  else ov.push('No conversations logged yet.');
+    ov.push(`The last recorded conversation was ${esc(phrase)} on ${fmtDate(cs[0].conversation_date)}.`); }
+  else ov.push('No conversations have been recorded yet.');
   const others = o ? o.people.filter(x => x !== p).sort((a, b) => isKey(b) - isKey(a) || name(a).localeCompare(name(b))) : [];
   const history = cs.map(c => `<div class="conv"><div class="h"><div><b style="color:var(--ink)">${fmtDate(c.conversation_date)}</b>
       <span class="small" style="margin-left:6px">${esc(c.conversation_type||'')}</span>${c.session ? '<span class="pill blue" style="margin-left:8px">Just now</span>' : ''}</div>
